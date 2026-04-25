@@ -7,7 +7,7 @@ export default defineConfig({
   plugins: [react()],
   base: './', // Ensure relative paths for extension
   build: {
-    outDir: '../extension/dist',
+    outDir: 'dist',
     emptyOutDir: true,
     rollupOptions: {
       input: {
