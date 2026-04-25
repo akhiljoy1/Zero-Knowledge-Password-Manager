@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "Zero-Knowledge Password Manager",
+  "version": "1.0.0",
+  "description": "Secure, zero-knowledge password management with local vault storage.",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting",
+    "alarms"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "action": {
+    "default_popup": "dist/index.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content_v2.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ],
+  "icons": {
+    "16": "dist/favicon.svg",
+    "48": "dist/favicon.svg",
+    "128": "dist/favicon.svg"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' http://localhost:5000"
+  }
+}
