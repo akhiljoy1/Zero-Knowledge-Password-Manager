@@ -17,5 +17,8 @@
     "google-auth-library": "^10.6.2",
     "jsonwebtoken": "^9.0.2",
     "prisma": "^5.10.2"
+  },
+  "engines": {
+    "node": ">=20.0.0"
   }
 }
