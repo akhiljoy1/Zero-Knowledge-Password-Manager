@@ -6,7 +6,6 @@ import { ShieldCheck, AlertCircle, Zap, Lock, ArrowRight } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { 
   isBreached, 
-  isWeak, 
   getReusedPasswords, 
   getAlertCount 
 } from '../utils/security';
@@ -16,8 +15,8 @@ const AlertsPage = ({ onFix }) => {
   const { vault, email } = useAuth();
   const navigate = useNavigate();
 
-  const { compromised, weak, reused, alertCount, sanitizedVault } = useMemo(() => {
-    if (!Array.isArray(vault)) return { compromised: [], weak: [], reused: [], alertCount: 0, sanitizedVault: [] };
+  const { compromised, weak, reused, alertCount } = useMemo(() => {
+    if (!Array.isArray(vault)) return { compromised: [], weak: [], reused: [], alertCount: 0 };
 
     // Sanitization and security prep
     const sVault = vault.map(item => {
@@ -27,7 +26,7 @@ const AlertsPage = ({ onFix }) => {
         ...sanitized, 
         strengthScore: strength.score, 
         strengthLabel: strength.label,
-        strengthColor: strength.label.toLowerCase()
+        strengthColor: strength.color
       };
     });
 
@@ -42,7 +41,7 @@ const AlertsPage = ({ onFix }) => {
 
     const alertCount = getAlertCount(vault);
 
-    return { compromised, weak, reused, alertCount, sanitizedVault: sVault };
+    return { compromised, weak, reused, alertCount };
   }, [vault]);
 
   const handleCopyPassword = (id) => {
@@ -64,10 +63,7 @@ const AlertsPage = ({ onFix }) => {
     if (onFix) {
       onFix(originalItem);
     } else {
-      navigate(`/dashboard?editId=${item.id}`, { 
-        state: { fixItem: originalItem },
-        replace: false 
-      });
+      navigate(`/dashboard?editId=${item.id}`);
     }
   };
 
@@ -133,6 +129,7 @@ const AlertsPage = ({ onFix }) => {
                             item={item} 
                             onCopy={() => handleCopyPassword(item.id)}
                             onReveal={() => handleRevealPassword(item.id)}
+                            onEdit={handleFixInternal}
                             onCopyToast={(m) => console.log(m)}
                           />
                           <button 

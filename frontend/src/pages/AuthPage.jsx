@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Lock, Mail, Eye, EyeOff, Loader2, ShieldCheck, ArrowLeft } from 'lucide-react';
@@ -38,6 +38,9 @@ const AuthPage = () => {
     setSuccess(''); 
     setEmail('');
     setPassword('');
+    // Clear rate limit UI state when switching tabs so user can try again
+    auth.setIsRateLimited(false);
+    auth.setRateLimitMessage('');
   };
 
   const handleRegister = async () => {
@@ -89,8 +92,9 @@ const AuthPage = () => {
     }
 
     // 🛡️ Strategy B: Always attempt to fetch a real token from the backend
+    let res;
     try {
-      const res = await axios.post(`${API}/auth/login`, { email });
+      res = await axios.post(`${API}/auth/login`, { email });
       token = res.data.token;
       
       // Always prioritize server data if it exists (handles re-registration/cross-device updates)
@@ -100,6 +104,9 @@ const AuthPage = () => {
         encrypted_vault = res.data.encrypted_vault;
       }
     } catch (err) {
+      if (err.response?.status === 429) {
+        throw err; // Don't fallback to local session if rate limited
+      }
       if (localFound) {
         token = 'local-session';
       } else {
@@ -110,17 +117,24 @@ const AuthPage = () => {
     const kek = await deriveKEK(password, salt);
     const dek = await unwrapDEK(encrypted_DEK, kek);
     
-    // ... rest of decryption ...
     let vault = [];
     if (encrypted_vault) {
       try {
         vault = await decryptVault(encrypted_vault, dek);
-      } catch (e) {
+      } catch {
         vault = [];
       }
     }
 
-    return { token, dek, vault, credentials: { salt, encrypted_DEK, encrypted_vault } };
+    return { 
+      token, dek, vault, 
+      credentials: { 
+        salt, encrypted_DEK, encrypted_vault,
+        auto_lock: res?.data?.auto_lock,
+        clear_clipboard: res?.data?.clear_clipboard,
+        vault_version: res?.data?.vault_version
+      } 
+    };
   };
 
   const handleSubmit = async (e) => {
@@ -131,6 +145,11 @@ const AuthPage = () => {
       setError('Please fill all fields.');
       return;
     }
+    
+    if (auth.isRateLimited) {
+      setError(auth.rateLimitMessage || 'Access temporarily blocked due to rate limiting. Please try again later.');
+      return;
+    }
 
     setLoading(true);
     try {
@@ -138,7 +157,7 @@ const AuthPage = () => {
         ? await handleRegister()
         : await handleLogin();
 
-      auth.login(token, dek, vault, email, credentials);
+      await auth.login(token, dek, vault, email, credentials);
       setSuccess('Vault unlocked! Redirecting…');
       setTimeout(() => navigate('/dashboard'), 900);
 
@@ -192,7 +211,19 @@ const AuthPage = () => {
                 <label>Email address</label>
                 <div className="position-relative">
                   <span className="field-icon"><Mail size={16} /></span>
-                  <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" required />
+                  <input 
+                    type="email" 
+                    value={email} 
+                    onChange={e => {
+                      setEmail(e.target.value);
+                      if (auth.isRateLimited) {
+                        auth.setIsRateLimited(false);
+                        auth.setRateLimitMessage('');
+                      }
+                    }} 
+                    placeholder="you@example.com" 
+                    required 
+                  />
                 </div>
               </div>
 

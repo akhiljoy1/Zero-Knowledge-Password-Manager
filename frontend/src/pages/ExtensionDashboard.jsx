@@ -13,23 +13,12 @@ import {
   triggerAutofill, 
   normalizeDomain 
 } from '../utils/extensionBridge';
-import { 
-  getPasswordStrength 
-} from '../utils/passwordGenerator';
-import {
-  getStorageItem as getStore,
-  setStorageItem as setStore
-} from '../utils/storage';
-import axios from 'axios';
-import {
-  encryptVault
-} from '../crypto';
 
 const API = 'http://localhost:5000/api';
 
 const ExtensionDashboard = () => {
   const auth = useAuth();
-  const { vault, logout, updateVault, email, dek, token } = auth;
+  const { vault, logout, updateVault, token, fetchVault } = auth;
   const { toasts, toast, dismissToast } = useToast();
   
   const [search, setSearch] = useState('');
@@ -37,28 +26,36 @@ const ExtensionDashboard = () => {
   const [activeTab, setActiveTab ] = useState({ domain: '', url: '' });
   const [pendingSave, setPendingSave] = useState(null);
   const [copiedId, setCopiedId] = useState(null);
+  const [syncing, setSyncing] = useState(false);
 
   useEffect(() => {
     const fetchTabAndPending = async () => {
       const info = await getActiveTabInfo();
       setActiveTab(info);
 
-      // Check for pending save from background
       if (typeof chrome !== 'undefined' && chrome.runtime) {
         chrome.runtime.sendMessage({ action: 'GET_PENDING_SAVE' }, (pending) => {
-          if (pending) {
-            setPendingSave(pending);
-          }
+          if (pending) setPendingSave(pending);
         });
-        
-        // ⚡ PROACTIVE SYNC: Always fetch latest from cloud when opening popup
-        if (token && token !== 'local-session') {
-          auth.fetchVault();
-        }
       }
     };
+
     fetchTabAndPending();
-  }, []);
+
+    if (token && token !== 'local-session') {
+      const syncLatest = async () => {
+        setSyncing(true);
+        try {
+          await fetchVault();
+        } catch (e) {
+          console.error('Proactive sync failed:', e);
+        } finally {
+          setSyncing(false);
+        }
+      };
+      syncLatest();
+    }
+  }, [token, fetchVault]);
 
   const filtered = useMemo(() => {
     let items = vault.map(i => {
@@ -84,7 +81,7 @@ const ExtensionDashboard = () => {
       if (!a.isMatch && b.isMatch) return 1;
       return (a.title || a.site || '').localeCompare(b.title || b.site || '');
     });
-  }, [vault, search, activeTab.domain]);
+  }, [vault, search, activeTab.domain, activeTab.url]);
 
   const suggested = useMemo(() => filtered.filter(i => i.isMatch), [filtered]);
   const others = useMemo(() => filtered.filter(i => !i.isMatch), [filtered]);
@@ -98,12 +95,16 @@ const ExtensionDashboard = () => {
 
   const handleDelete = async (id) => {
     if (!confirm('Are you sure you want to delete this credential?')) return;
+    const previousVault = [...vault];
     const newVault = vault.filter(i => i.id !== id);
+    
     try {
       await updateVault(newVault);
       toast.success('Deleted successfully');
     } catch (e) {
-      toast.error('Failed to delete.');
+      console.error('Delete failed:', e);
+      updateVault(previousVault, { syncCloud: false }); // Rollback local state
+      toast.error('Failed to delete. Rolled back.');
     }
   };
 
@@ -128,9 +129,9 @@ const ExtensionDashboard = () => {
     setPendingSave(null);
 
     try {
-      await auth.updateVault(newVault);
+      await updateVault(newVault);
       toast.success('Login saved!');
-    } catch (e) {
+    } catch {
       toast.warning('Saved locally, but cloud sync failed.');
     }
   };
@@ -156,6 +157,11 @@ const ExtensionDashboard = () => {
           >
             <RefreshCw size={18} />
           </button>
+          {syncing && (
+            <div className="sync-indicator spin" title="Syncing with cloud...">
+              <RefreshCw size={14} style={{ color: 'var(--brand-primary)' }} />
+            </div>
+          )}
           <button className="glass-btn" onClick={() => window.location.hash = '#/generator'} title="Password Generator">
             <Zap size={18} />
           </button>
@@ -269,7 +275,7 @@ const ExtensionDashboard = () => {
             await updateVault(newVault);
             setShowModal(false);
             toast.success('Added and synced to cloud!');
-          } catch (e) {
+          } catch {
             toast.error('Failed to sync with cloud.');
           }
         }}

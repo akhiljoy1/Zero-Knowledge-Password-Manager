@@ -1,5 +1,5 @@
+/* eslint-disable react-refresh/only-export-components */
 import React, { createContext, useContext, useState, useRef, useCallback, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { getStorageItem, setStorageItem, removeStorageItem, isExtension, getSessionItem, setSessionItem } from '../utils/storage';
 import { encryptVault, decryptVault } from '../crypto';
 import axios from 'axios';
@@ -20,7 +20,11 @@ export const AuthProvider = ({ children }) => {
   const [hasLocalVault, setHasLocalVault] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const [vaultVersion, setVaultVersion] = useState(1);
-  const [syncError, setSyncError] = useState(null); // To detect password changes elsewhere
+  const [syncError, setSyncError] = useState(null); 
+  const [autoLock, setAutoLock] = useState(true);
+  const [clearClipboard, setClearClipboard] = useState(true);
+  const [isRateLimited, setIsRateLimited] = useState(false);
+  const [rateLimitMessage, setRateLimitMessage] = useState('');
 
   const inactivityTimer = useRef(null);
   const pollingTimer = useRef(null);
@@ -31,7 +35,12 @@ export const AuthProvider = ({ children }) => {
       const savedEmail = await getStorageItem('auth_email');
       const savedToken = await getStorageItem('auth_token');
       const savedSyncAt = await getStorageItem('last_synced_at');
-      
+      const savedAutoLock = await getStorageItem('settings_auto_lock');
+      const savedClearClipboard = await getStorageItem('settings_clear_clipboard');
+
+      if (savedAutoLock !== null) setAutoLock(savedAutoLock === 'true');
+      if (savedClearClipboard !== null) setClearClipboard(savedClearClipboard === 'true');
+
       if (savedEmail) {
         setEmail(savedEmail);
         setLastSyncedAt(savedSyncAt);
@@ -74,111 +83,43 @@ export const AuthProvider = ({ children }) => {
 
   // ── Sync Logic ─────────────────────────────────────────────────────────────
   
-  const fetchVault = useCallback(async (currentToken = token, currentDek = dek) => {
-    if (!currentToken || !currentDek || currentToken === 'local-session') return;
-    
-    try {
-      const res = await axios.get(`${API_URL}/vault`, {
-        headers: { Authorization: `Bearer ${currentToken}` }
-      });
-      
-      if (res.data.encrypted_vault) {
-        const decrypted = await decryptVault(res.data.encrypted_vault, currentDek);
-        setVault(decrypted);
-        setLastSyncedAt(res.data.updated_at);
-        setVaultVersion(res.data.vault_version);
-        
-        await setStorageItem('encrypted_vault', res.data.encrypted_vault);
-        await setStorageItem('last_synced_at', res.data.updated_at);
-        await setStorageItem('vault_version', res.data.vault_version.toString());
-        
-        const jwk = await crypto.subtle.exportKey('jwk', currentDek);
-        await setSessionItem('session_state', { jwk, vault: decrypted });
-        
-        return decrypted;
-      }
-    } catch (err) {
-      console.error('Failed to fetch vault:', err);
-    }
-  }, [token, dek]);
-
-  const updateVault = useCallback(async (newVault, options = { syncCloud: true }) => {
-    // 1. Local Update
-    setVault(newVault);
-    
-    if (dek) {
-      try {
-        const jwk = await crypto.subtle.exportKey('jwk', dek);
-        await setSessionItem('session_state', { jwk, vault: newVault });
-        
-        const encrypted = await encryptVault(newVault, dek);
-        await setStorageItem('encrypted_vault', encrypted);
-
-        // 2. Cloud Sync (if token is real)
-        if (options.syncCloud && token && token !== 'local-session') {
-          const res = await axios.put(`${API_URL}/vault`, 
-            { encrypted_vault: encrypted },
-            { headers: { Authorization: `Bearer ${token}` } }
-          );
-          if (res.data.updated_at) {
-            setLastSyncedAt(res.data.updated_at);
-            setVaultVersion(res.data.vault_version);
-            await setStorageItem('last_synced_at', res.data.updated_at);
-            await setStorageItem('vault_version', res.data.vault_version.toString());
-          }
-        }
-      } catch (e) {
-        console.error('Vault sync failed:', e);
-        throw e; // Propagate to UI for toast handling
-      }
-    }
-  }, [dek, token]);
-
-  // ── Polling ───────────────────────────────────────────────────────────────
-  useEffect(() => {
-    if (!token || token === 'local-session' || isLocked) {
-      if (pollingTimer.current) clearInterval(pollingTimer.current);
-      return;
+  const logout = useCallback(async (hard = true) => {
+    if (hard) {
+      await removeStorageItem('auth_token');
+      await removeStorageItem('auth_email');
+      await removeStorageItem('encrypted_vault');
+      await removeStorageItem('encrypted_DEK');
+      await removeStorageItem('auth_salt');
+      await removeStorageItem('last_synced_at');
+      // 🛡️ PIN state is preserved for this device
+      setHasLocalVault(false);
+      setEmail('');
+      setLastSyncedAt(null);
     }
 
-    const poll = async () => {
-      try {
-        const res = await axios.get(`${API_URL}/vault/meta`, {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        
-        if (res.data.vault_version && res.data.vault_version > vaultVersion) {
-          console.log('🔒 Master password change detected from another device!');
-          setSyncError('Your Master Password has changed. Please unlock again.');
-          // Reset session but keep the account data for the unlock screen
-          setDek(null);
-          setIsLocked(true);
-          await setSessionItem('session_state', null);
-          return;
-        }
+    if (isExtension) {
+      await setSessionItem('session_state', null);
+    }
 
-        if (res.data.updated_at && res.data.updated_at !== lastSyncedAt) {
-          console.log('☁️ New vault version detected on server. Fetching...');
-          await fetchVault();
-        }
-      } catch (e) {
-        // Silently handle polling errors (e.g. offline)
-      }
-    };
-
-    pollingTimer.current = setInterval(poll, POLLING_INTERVAL_MS);
+    setVault([]); 
+    setDek(null);
+    setToken(null);
+    setSyncError(null);
+    setIsLocked(hard ? false : true);
+    setIsRateLimited(false);
+    setRateLimitMessage('');
     
-    // ⚡ Trigger immediate sync check on window focus
-    const onFocus = () => poll();
-    window.addEventListener('focus', onFocus);
+    if (hard) {
+      await removeStorageItem('rate_limited');
+      await removeStorageItem('rate_limit_msg');
+    }
+    
+    if (inactivityTimer.current) {
+      clearTimeout(inactivityTimer.current);
+      inactivityTimer.current = null;
+    }
+  }, []);
 
-    return () => {
-      clearInterval(pollingTimer.current);
-      window.removeEventListener('focus', onFocus);
-    };
-  }, [token, lastSyncedAt, isLocked, fetchVault]);
-
-  // ── Auth actions ──────────────────────────────────────────────────────────
   const login = useCallback(async (tok, dekKey, vaultArr, userEmail, credentials) => {
     await setStorageItem('auth_token', tok);
     await setStorageItem('auth_email', userEmail);
@@ -197,6 +138,11 @@ export const AuthProvider = ({ children }) => {
     setEmail(userEmail);
     setIsLocked(false);
     setSyncError(null);
+
+    if (credentials) {
+      if (credentials.auto_lock !== undefined) setAutoLock(credentials.auto_lock);
+      if (credentials.clear_clipboard !== undefined) setClearClipboard(credentials.clear_clipboard);
+    }
 
     if (credentials && credentials.vault_version) {
        setVaultVersion(credentials.vault_version);
@@ -222,47 +168,182 @@ export const AuthProvider = ({ children }) => {
           setLastSyncedAt(res.data.updated_at);
           await setStorageItem('last_synced_at', res.data.updated_at);
         }
-      } catch(e) {}
+      } catch {
+        /* ignore */
+      }
     }
   }, []);
 
-  const logout = useCallback(async (hard = true) => {
-    if (hard) {
-      await removeStorageItem('auth_token');
-      await removeStorageItem('auth_email');
-      await removeStorageItem('encrypted_vault');
-      await removeStorageItem('encrypted_DEK');
-      await removeStorageItem('auth_salt');
-      await removeStorageItem('last_synced_at');
-      // 🛡️ PIN state is preserved for this device
-      setHasLocalVault(false);
-      setEmail('');
-      setLastSyncedAt(null);
-    }
-
-    if (isExtension) {
-      await setSessionItem('session_state', null);
-    }
-
-    setVault([]); 
-    setDek(null);
-    setToken(null);
-    setSyncError(null);
-    setIsLocked(hard ? false : true);
+  const fetchVault = useCallback(async (currentToken = token, currentDek = dek) => {
+    if (!currentToken || !currentDek || currentToken === 'local-session') return;
     
-    if (inactivityTimer.current) {
-      clearTimeout(inactivityTimer.current);
-      inactivityTimer.current = null;
+    try {
+      const res = await axios.get(`${API_URL}/vault`, {
+        headers: { Authorization: `Bearer ${currentToken}` }
+      });
+      
+      if (res.data.encrypted_vault) {
+        const decrypted = await decryptVault(res.data.encrypted_vault, currentDek);
+        setVault(decrypted);
+        setLastSyncedAt(res.data.updated_at);
+        setVaultVersion(res.data.vault_version);
+        
+        await setStorageItem('encrypted_vault', res.data.encrypted_vault);
+        await setStorageItem('last_synced_at', res.data.updated_at);
+        await setStorageItem('vault_version', res.data.vault_version.toString());
+        
+        const jwk = await crypto.subtle.exportKey('jwk', currentDek);
+        await setSessionItem('session_state', { jwk, vault: decrypted });
+        
+        return decrypted;
+      }
+    } catch (err) {
+      console.error('Failed to fetch vault:', err);
+      if (err.response?.status === 401) {
+        logout(false);
+      }
     }
-  }, []);
+  }, [token, dek, logout]);
+
+  const updateVault = useCallback(async (newVault, options = { syncCloud: true }) => {
+    const previousVault = vault;
+    
+    // 1. Optimistic Local Update
+    setVault(newVault);
+    
+    if (dek) {
+      try {
+        const jwk = await crypto.subtle.exportKey('jwk', dek);
+        const encrypted = await encryptVault(newVault, dek);
+
+        // 2. Cloud Sync (if token is real)
+        if (options.syncCloud && token && token !== 'local-session') {
+          try {
+            const res = await axios.put(`${API_URL}/vault`, 
+              { encrypted_vault: encrypted },
+              { headers: { Authorization: `Bearer ${token}` } }
+            );
+
+            if (res.data.updated_at) {
+              setLastSyncedAt(res.data.updated_at);
+              setVaultVersion(res.data.vault_version);
+              await setStorageItem('last_synced_at', res.data.updated_at);
+              await setStorageItem('vault_version', res.data.vault_version.toString());
+            }
+          } catch (apiErr) {
+            if (apiErr.response?.status === 401) {
+              console.warn('Session expired during sync. Locking vault.');
+              logout(false); // Lock but don't clear data
+              throw new Error('Your session has expired. Please login again.');
+            }
+            throw apiErr;
+          }
+        }
+
+        // 3. Persist Locally ONLY after sync succeeds (or if sync is off)
+        await setSessionItem('session_state', { jwk, vault: newVault });
+        await setStorageItem('encrypted_vault', encrypted);
+
+      } catch (e) {
+        console.error('Vault sync failed:', {
+          message: e.message,
+          response: e.response?.data,
+          status: e.response?.status
+        });
+        
+        // Rollback state if it wasn't a manual local-only update
+        setVault(previousVault);
+        throw e; 
+      }
+    }
+  }, [dek, token, vault, logout]);
+
+  const syncKeys = useCallback(async () => {
+    if (!token || token === 'local-session') return false;
+    try {
+      const res = await axios.get(`${API_URL}/vault/meta`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      
+      const isMasterPasswordChange = res.data.vault_version && res.data.vault_version > vaultVersion;
+      if (isMasterPasswordChange) {
+        console.log('🔒 Master password change detected. Updating local keys...');
+        const vRes = await axios.get(`${API_URL}/vault`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        await setStorageItem('auth_salt', vRes.data.salt);
+        await setStorageItem('encrypted_DEK', vRes.data.encrypted_DEK);
+        await setStorageItem('vault_version', vRes.data.vault_version.toString());
+        setVaultVersion(vRes.data.vault_version);
+        setSyncError('Your Master Password was changed on another device. Please use your NEW password to unlock.');
+        setDek(null);
+        setIsLocked(true);
+        await setSessionItem('session_state', null);
+        return true;
+      }
+      return false;
+    } catch (e) {
+      console.error('Key sync check failed:', e);
+      return false;
+    }
+  }, [token, vaultVersion]);
+
+  useEffect(() => {
+    if (!token || token === 'local-session') {
+      if (pollingTimer.current) clearInterval(pollingTimer.current);
+      return;
+    }
+
+    const poll = async () => {
+      try {
+        const res = await axios.get(`${API_URL}/vault/meta`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        
+        const isMasterPasswordChange = res.data.vault_version && res.data.vault_version > vaultVersion;
+        const isVaultUpdate = res.data.updated_at && res.data.updated_at !== lastSyncedAt;
+
+        if (isMasterPasswordChange) {
+          await syncKeys();
+          return;
+        }
+
+        if (isVaultUpdate && !isLocked) {
+          await fetchVault();
+        }
+
+        // Settings sync
+        if (res.data.auto_lock !== undefined && res.data.auto_lock !== autoLock) {
+          setAutoLock(res.data.auto_lock);
+          await setStorageItem('settings_auto_lock', res.data.auto_lock.toString());
+        }
+        if (res.data.clear_clipboard !== undefined && res.data.clear_clipboard !== clearClipboard) {
+          setClearClipboard(res.data.clear_clipboard);
+          await setStorageItem('settings_clear_clipboard', res.data.clear_clipboard.toString());
+        }
+      } catch {
+        /* ignore */
+      }
+    };
+
+    pollingTimer.current = setInterval(poll, POLLING_INTERVAL_MS);
+    const onFocus = () => poll();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearInterval(pollingTimer.current);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [token, lastSyncedAt, isLocked, fetchVault, syncKeys, autoLock, clearClipboard, vaultVersion]);
+
 
   // ── Auto-lock ────────────────────────────────────────────────────────────
   const resetTimer = useCallback(() => {
     if (inactivityTimer.current) clearTimeout(inactivityTimer.current);
+    if (!autoLock) return; // Skip if disabled
     inactivityTimer.current = setTimeout(() => {
       logout(false);
     }, INACTIVITY_MS);
-  }, [logout]);
+  }, [logout, autoLock]);
 
   useEffect(() => {
     if (!dek) return;
@@ -292,7 +373,7 @@ export const AuthProvider = ({ children }) => {
       let unlockedDek;
       try {
         unlockedDek = await unwrapDEK(currentEncryptedDEK, oldKek);
-      } catch (e) {
+      } catch {
         throw new Error('Incorrect current master password.');
       }
 
@@ -328,22 +409,115 @@ export const AuthProvider = ({ children }) => {
     }
   }, [token]);
 
+  const toggleAutoLock = async () => {
+    const newVal = !autoLock;
+    setAutoLock(newVal);
+    await setStorageItem('settings_auto_lock', newVal.toString());
+    
+    // Sync to account
+    if (token && token !== 'local-session') {
+      try {
+        await axios.put(`${API_URL}/user/settings`, { auto_lock: newVal }, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+      } catch (e) {
+        console.error('Failed to sync auto-lock setting:', e);
+      }
+    }
+  };
+
+  const toggleClearClipboard = async () => {
+    const newVal = !clearClipboard;
+    setClearClipboard(newVal);
+    await setStorageItem('settings_clear_clipboard', newVal.toString());
+
+    // Sync to account
+    if (token && token !== 'local-session') {
+      try {
+        await axios.put(`${API_URL}/user/settings`, { clear_clipboard: newVal }, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+      } catch (e) {
+        console.error('Failed to sync clear-clipboard setting:', e);
+      }
+    }
+  };
+
+  const deleteAccount = async () => {
+    if (!token || token === 'local-session') {
+      throw new Error("Cannot delete account while offline or locked.");
+    }
+    await axios.delete(`${API_URL}/user`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    await logout(true);
+  };
+
   // ── Extension Message Listener ──
   useEffect(() => {
+    const initRateLimit = async () => {
+      const limited = await getStorageItem('rate_limited');
+      if (limited === 'true' || limited === true) setIsRateLimited(true);
+    };
+    initRateLimit();
+
     if (!isExtension) return;
     const messageHandler = (message) => {
       if (message.action === 'VAULT_UPDATED') {
         setVault(message.payload);
+      }
+      if (message.action === 'RATE_LIMIT_EXCEEDED') {
+        setIsRateLimited(true);
+        if (message.payload?.error) setRateLimitMessage(message.payload.error);
+      }
+      if (message.action === 'RATE_LIMIT_CLEARED') {
+        setIsRateLimited(false);
+        setRateLimitMessage('');
       }
     };
     chrome.runtime.onMessage.addListener(messageHandler);
     return () => chrome.runtime.onMessage.removeListener(messageHandler);
   }, []);
 
+  // ── Axios Interceptor ──
+  useEffect(() => {
+    const interceptor = axios.interceptors.response.use(
+      async response => {
+        // Clear rate limit on any successful response
+        if (isRateLimited) {
+          setIsRateLimited(false);
+          setRateLimitMessage('');
+          if (isExtension) {
+            await setStorageItem('rate_limited', false);
+            await setStorageItem('rate_limit_msg', '');
+          }
+        }
+        return response;
+      },
+      async error => {
+        if (error.response?.status === 429) {
+          setIsRateLimited(true);
+          const msg = error.response.data?.error || 'Too many requests. Please try again later.';
+          setRateLimitMessage(msg);
+
+          if (isExtension) {
+            await setStorageItem('rate_limited', true);
+            await setStorageItem('rate_limit_at', Date.now());
+            await setStorageItem('rate_limit_msg', msg);
+          }
+        }
+        return Promise.reject(error);
+      }
+    );
+    return () => axios.interceptors.response.eject(interceptor);
+  }, [isRateLimited]);
+
   return (
     <AuthContext.Provider value={{ 
       token, dek, vault, email, loading, isLocked, hasLocalVault, lastSyncedAt, vaultVersion, syncError,
-      login, logout, updateVault, fetchVault, setIsLocked, changeMasterPassword
+      autoLock, clearClipboard, toggleAutoLock, toggleClearClipboard, isRateLimited, rateLimitMessage,
+      setIsRateLimited, setRateLimitMessage,
+      login, logout, updateVault, fetchVault, setIsLocked, changeMasterPassword, syncKeys, deleteAccount
     }}>
       {children}
     </AuthContext.Provider>

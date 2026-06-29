@@ -72,6 +72,10 @@ async function pollForUpdates() {
             encrypted_vault: vData.encrypted_vault // technically unchanged but good to have latest
           });
           vaultVersion = vData.vault_version;
+        } else if (vaultRes.status === 429) {
+          const data = await vaultRes.json().catch(() => ({}));
+          handleRateLimit(data.error);
+          return;
         }
 
         // Wipe session key and vault
@@ -109,8 +113,19 @@ async function pollForUpdates() {
           vaultVersion = vaultData.vault_version;
 
           chrome.runtime.sendMessage({ action: 'VAULT_UPDATED', payload: decryptedVault });
+        } else if (vaultRes.status === 429) {
+          const data = await vaultRes.json().catch(() => ({}));
+          handleRateLimit(data.error);
+          return;
         }
       }
+      
+      // Successfully communicated, clear any rate limit flag
+      resetRateLimit();
+
+    } else if (res.status === 429) {
+      const data = await res.json().catch(() => ({}));
+      handleRateLimit(data.error);
     }
   } catch (e) {
     // If it's a DOMException, it's likely a network or crypto failure
@@ -122,6 +137,25 @@ async function pollForUpdates() {
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'vault-poll') pollForUpdates();
 });
+
+async function handleRateLimit(errorMsg) {
+  const msg = errorMsg || 'Too many requests. Please try again later.';
+  console.warn(`[VaultZero] Rate limit exceeded: ${msg}`);
+  await chrome.storage.local.set({ 
+    rate_limited: true, 
+    rate_limit_at: Date.now(),
+    rate_limit_msg: msg 
+  });
+  chrome.runtime.sendMessage({ action: 'RATE_LIMIT_EXCEEDED', payload: { error: msg } });
+}
+
+async function resetRateLimit() {
+  const data = await chrome.storage.local.get(['rate_limited']);
+  if (data.rate_limited) {
+    await chrome.storage.local.set({ rate_limited: false });
+    chrome.runtime.sendMessage({ action: 'RATE_LIMIT_CLEARED' });
+  }
+}
 
 // Sync to Cloud function (re-usable)
 async function syncToCloud(vault) {
@@ -157,7 +191,12 @@ async function syncToCloud(vault) {
         encrypted_vault, 
         last_synced_at: resData.updated_at 
       });
+      // Clear rate limit if successful
+      await chrome.storage.local.set({ rate_limited: false });
       return true;
+    } else if (response.status === 429) {
+      const data = await response.json().catch(() => ({}));
+      handleRateLimit(data.error);
     }
     return false;
   } catch (err) {

@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Eye, EyeOff, Copy, Edit2, Trash2, ExternalLink, AlertTriangle, Zap } from 'lucide-react';
-import { getPasswordStrength } from '../utils/passwordGenerator';
+import { useAuth } from '../context/AuthContext';
 
 const getSiteIcon = (site = '') => {
   const icons = {
@@ -19,57 +19,75 @@ const getSiteIcon = (site = '') => {
   return '🔑';
 };
 
-const VaultItemCard = ({ item = {}, onEdit, onDelete, onCopyToast, onAutofill }) => {
+const VaultItemCard = ({ item = {}, onEdit, onDelete, onCopyToast, onCopy, onReveal, onAutofill }) => {
+  const { clearClipboard } = useAuth();
   const [showPass, setShowPass] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [revealedPass, setRevealedPass] = useState('');
   const clipboardTimer = useRef(null);
 
   const isExtension = typeof chrome !== 'undefined' && chrome?.tabs;
 
   useEffect(() => {
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden' && clipboardTimer.current) {
-        try {
-          navigator.clipboard.writeText(' ');
-        } catch (err) {
-          console.error('Failed to clear clipboard on hide:', err);
+      if (document.visibilityState === 'hidden') {
+        if (clipboardTimer.current) {
+          try { navigator.clipboard.writeText(' '); } catch { /* ignore */ }
+          clearTimeout(clipboardTimer.current);
+          clipboardTimer.current = null;
         }
-        clearTimeout(clipboardTimer.current);
-        clipboardTimer.current = null;
+        setShowPass(false);
+        setRevealedPass('');
       }
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      if (clipboardTimer.current) {
-        clearTimeout(clipboardTimer.current);
-      }
+      if (clipboardTimer.current) clearTimeout(clipboardTimer.current);
     };
   }, []);
 
-  const password = item?.password || '';
-  const strengthInfo = getPasswordStrength(password || '');
   const icon = item?.icon || getSiteIcon(item?.site || item?.title || '');
-  
   const isBreached = !!item?.breached;
 
-  const handleCopy = () => {
+  const handleCopy = async () => {
+    if (!onCopy) return;
+    const password = await onCopy();
     if (!password) return;
+
     if (clipboardTimer.current) clearTimeout(clipboardTimer.current);
 
     try {
-      navigator.clipboard.writeText(password).then(() => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
+      await navigator.clipboard.writeText(password);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+      
+      if (clearClipboard) {
         if (onCopyToast) onCopyToast("Password copied. Clipboard clears in 30s");
-
         clipboardTimer.current = setTimeout(() => {
-          try { navigator.clipboard.writeText(' '); } catch (e) {}
+          try { navigator.clipboard.writeText(' '); } catch { /* ignore */ }
           clipboardTimer.current = null;
         }, 30000);
-      });
-    } catch (err) {}
+      } else {
+        if (onCopyToast) onCopyToast("Password copied.");
+      }
+    } catch (err) {
+      console.error('Clipboard copy failed:', err);
+    }
+  };
+
+  const handleToggleReveal = async () => {
+    if (showPass) {
+      setShowPass(false);
+      setRevealedPass('');
+    } else {
+      if (onReveal) {
+        const password = await onReveal();
+        setRevealedPass(password);
+        setShowPass(true);
+      }
+    }
   };
 
   return (
@@ -92,20 +110,20 @@ const VaultItemCard = ({ item = {}, onEdit, onDelete, onCopyToast, onAutofill })
 
         {showPass && (
           <div className="reveal-password" style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: 4, letterSpacing: '0.05em' }}>
-            {password || '(no password)'}
+            {revealedPass || '(no password)'}
           </div>
         )}
       </div>
 
       <div className="vault-item-strength">
-        <div className="strength-label" style={{ color: isBreached ? 'var(--brand-danger)' : strengthInfo.color }}>
-          {isBreached ? 'Level: Vulnerable' : strengthInfo.label}
+        <div className="strength-label" style={{ color: isBreached ? 'var(--brand-danger)' : (item.strengthColor || 'gray') }}>
+          {isBreached ? 'Level: Vulnerable' : (item.strengthLabel || 'Weak')}
         </div>
         <div className="strength-bar-wrap">
-          <div className="strength-bar" style={{ width: `${(strengthInfo.score / 4) * 100}%`, background: isBreached ? 'var(--brand-danger)' : strengthInfo.color }} />
+          <div className="strength-bar" style={{ width: `${((item.strengthScore || 0) / 4) * 100}%`, background: isBreached ? 'var(--brand-danger)' : (item.strengthColor || 'gray') }} />
         </div>
         <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-          {isBreached ? `Found in ${item.breachCount || 0} breaches` : `Score: ${strengthInfo.score}/4`}
+          {isBreached ? `Found in ${item.breachCount || 0} breaches` : `Score: ${item.strengthScore || 0}/4`}
         </div>
       </div>
 
@@ -127,7 +145,7 @@ const VaultItemCard = ({ item = {}, onEdit, onDelete, onCopyToast, onAutofill })
           </a>
         )}
 
-        <button className="action-btn" title={showPass ? 'Hide password' : 'Show password'} onClick={() => setShowPass(prev => !prev)}>
+        <button className="action-btn" title={showPass ? 'Hide password' : 'Show password'} onClick={handleToggleReveal}>
           {showPass ? <EyeOff size={15} /> : <Eye size={15} />}
         </button>
 

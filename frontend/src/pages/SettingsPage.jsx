@@ -132,10 +132,25 @@ const ChangePasswordForm = () => {
 };
 
 const SettingsPage = () => {
-  const { email, vault, logout } = useAuth();
+  const { 
+    email, vault, logout, 
+    autoLock, clearClipboard, toggleAutoLock, toggleClearClipboard,
+    deleteAccount
+  } = useAuth();
   const { isDark, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const alertCount = React.useMemo(() => getAlertCount(vault), [vault]);
+
+  const handleDeleteAccount = async () => {
+    if (window.confirm("Are you absolutely sure you want to delete your account? This action cannot be undone and all your encrypted data will be permanently erased.")) {
+      try {
+        await deleteAccount();
+      } catch (e) {
+        console.error("Failed to delete account:", e);
+        alert("Failed to delete account. Please ensure you are online and try again.");
+      }
+    }
+  };
 
   const handleExport = () => {
     const data = JSON.stringify(vault, null, 2);
@@ -213,17 +228,29 @@ const SettingsPage = () => {
                   <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Lock vault after 15 minutes of inactivity</div>
                 </div>
                 <div className="form-check form-switch">
-                  <input className="form-check-input" type="checkbox" checked readOnly />
+                  <input 
+                    className="form-check-input" 
+                    type="checkbox" 
+                    checked={autoLock} 
+                    onChange={toggleAutoLock}
+                    style={{ cursor: 'pointer' }}
+                  />
                 </div>
               </div>
 
               <div className="d-flex justify-content-between align-items-center p-3 rounded border" style={{ borderColor: 'var(--border-color)' }}>
                 <div>
                   <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>Clear Clipboard</div>
-                  <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Auto-clear copied passwords after 60s</div>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Auto-clear copied passwords after 30s</div>
                 </div>
                 <div className="form-check form-switch">
-                  <input className="form-check-input" type="checkbox" checked readOnly />
+                  <input 
+                    className="form-check-input" 
+                    type="checkbox" 
+                    checked={clearClipboard} 
+                    onChange={toggleClearClipboard}
+                    style={{ cursor: 'pointer' }}
+                  />
                 </div>
               </div>
             </div>
@@ -244,7 +271,10 @@ const SettingsPage = () => {
                     <LogOut size={18} /> Log out (Clear Local Data)
                  </button>
               ) : (
-                <button className="btn-outline-danger w-100 d-flex align-items-center justify-content-center gap-2 py-2">
+                <button 
+                  className="btn-outline-danger w-100 d-flex align-items-center justify-content-center gap-2 py-2"
+                  onClick={handleDeleteAccount}
+                >
                   <Trash2 size={18} /> Delete My Account
                 </button>
               )}

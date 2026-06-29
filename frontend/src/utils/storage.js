@@ -48,7 +48,7 @@ export const getStorageItem = async (key) => {
     });
   } else {
     const val = localStorage.getItem(key);
-    try { return val ? JSON.parse(val) : null; } catch (e) { return val; }
+    try { return val ? JSON.parse(val) : null; } catch { return val; }
   }
 };
 
@@ -78,7 +78,7 @@ export const getSessionItem = async (key) => {
     });
   } else {
     const val = sessionStorage.getItem(key);
-    try { return val ? JSON.parse(val) : null; } catch (e) { return val; }
+    try { return val ? JSON.parse(val) : null; } catch { return val; }
   }
 };
 

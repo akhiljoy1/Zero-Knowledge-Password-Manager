@@ -1,22 +1,15 @@
 import React, { useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Plus, Search, RefreshCw, Cloud } from 'lucide-react';
-import axios from 'axios';
 import Sidebar from '../components/Sidebar';
 import VaultItemCard from '../components/VaultItemCard';
 import VaultItemModal from '../components/VaultItemModal';
 import Toast, { useToast } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
-import { API_URL } from '../utils/constants';
-import { encryptVault } from '../crypto';
 import { getPasswordStrength } from '../utils/passwordGenerator';
-import { isBreached } from '../utils/breachCheck';
 import { getAlertCount } from '../utils/security';
 
-import { useLocation, useSearchParams } from 'react-router-dom';
-import { getStorageItem as getStore, setStorageItem as setStore } from '../utils/storage';
-
-const API = API_URL;
+import { useSearchParams } from 'react-router-dom';
 
 /* ── Stat Cards ──────────────────────────────────────────────────────────── */
 const statCards = (items) => {
@@ -109,9 +102,8 @@ const DeleteModal = ({ show, siteName, onConfirm, onCancel }) => (
 
 /* ── Main Dashboard ──────────────────────────────────────────────────────── */
 const DashboardPage = () => {
-  const { token, dek, vault, email, updateVault, fetchVault, logout, hasLocalVault } = useAuth();
+  const { token, dek, vault, email, updateVault, fetchVault, logout } = useAuth();
   const { toasts, toast, dismissToast } = useToast();
-  const location = useLocation();
 
   const [activeSection, setActiveSection] = useState('vault');
   const [search, setSearch] = useState('');
@@ -128,33 +120,22 @@ const DashboardPage = () => {
     if (token && dek && token !== 'local-session') {
       fetchVault();
     }
-  }, [token, dek]);
+  }, [token, dek, fetchVault]);
 
-  /* ── Bridge for Fix Now (Actionable Alerts) ────────────────────────────── */
+  /* ── Bridge for Actionable Navigation ────────────────────────────── */
   React.useEffect(() => {
-    // 1. Check location state (internal navigation)
-    if (location.state?.fixItem) {
-      setEditItem(location.state.fixItem);
-      setShowModal(true);
-      // Clean up to prevent re-open
-      window.history.replaceState({}, document.title);
-      return;
-    }
-
-    // 2. Check query params (URL-based navigation/fallback)
     const editId = searchParams.get('editId');
     if (editId && vault.length > 0 && hasHandledRef.current !== editId) {
       const itemToFix = vault.find(i => i.id === editId);
       if (itemToFix) {
-        hasHandledRef.current = editId; // Mark as handled for this navigation
+        hasHandledRef.current = editId;
         setEditItem(itemToFix);
         setShowModal(true);
-        // Clean URL using useSearchParams for reliable cleanup
         searchParams.delete('editId');
         setSearchParams(searchParams, { replace: true });
       }
     }
-  }, [searchParams, vault, location.state]);
+  }, [searchParams, vault, setSearchParams]);
 
   /* ── Sanitized Vault & Callbacks ─────────────────────────────────────────── */
   const sanitizedVault = useMemo(() => {
@@ -165,7 +146,7 @@ const DashboardPage = () => {
         ...sanitized, 
         strengthScore: strength.score, 
         strengthLabel: strength.label,
-        strengthColor: strength.label.toLowerCase()
+        strengthColor: strength.color
       };
     });
   }, [vault]);
@@ -205,9 +186,10 @@ const DashboardPage = () => {
   const alertCount = useMemo(() => getAlertCount(vault), [vault]);
   /* ── Add / Edit ─────────────────────────────────────────────────────────── */
   const handleSave = async (item) => {
+    const previousVault = [...vault];
     const newVault = editItem
       ? vault.map(i => i.id === item.id ? item : i)
-      : [...vault, { ...item, id: crypto.randomUUID(), createdAt: new Date().toISOString() }];
+      : [...vault, item];
 
     setSyncing(true);
     try {
@@ -216,7 +198,9 @@ const DashboardPage = () => {
       setEditItem(null);
       toast.success(editItem ? '✏️ Credential updated!' : '🔐 Credential added!');
     } catch (e) {
-      toast.error('Failed to save changes.');
+      console.error('Save failed:', e);
+      updateVault(previousVault, { syncCloud: false }); // Rollback local state
+      toast.error('Failed to save changes. Rolled back.');
     } finally {
       setSyncing(false);
     }
@@ -226,6 +210,7 @@ const DashboardPage = () => {
   const handleDelete = (id, site) => setDeleteTarget({ id, site });
 
   const confirmDelete = async () => {
+    const previousVault = [...vault];
     const newVault = vault.filter(i => i.id !== deleteTarget.id);
 
     setSyncing(true);
@@ -234,7 +219,9 @@ const DashboardPage = () => {
       setDeleteTarget(null);
       toast.success('🗑️ Credential deleted.');
     } catch (e) {
-      toast.error('Failed to delete.');
+      console.error('Delete failed:', e);
+      updateVault(previousVault, { syncCloud: false }); // Rollback local state
+      toast.error('Failed to delete. Rolled back.');
     } finally {
       setSyncing(false);
     }
@@ -244,11 +231,7 @@ const DashboardPage = () => {
   const openAdd = () => { setEditItem(null); setShowModal(true); };
   const openEdit = (item) => { setEditItem(item); setShowModal(true); };
   
-  /* ── Actionable Alerts: Fix Now ────────────────────────────────────────── */
-  const handleFix = (item) => {
-    setEditItem(item);
-    setShowModal(true);
-  };
+
 
   /* ── Handle logout ──────────────────────────────────────────────────────── */
   const handleLogout = () => {

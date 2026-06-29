@@ -1,4 +1,5 @@
-import React, { useEffect } from 'react';
+/* eslint-disable react-refresh/only-export-components */
+import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CheckCircle, XCircle, Info, X } from 'lucide-react';
 

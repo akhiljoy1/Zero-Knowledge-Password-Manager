@@ -1,11 +1,9 @@
 import React from 'react';
-import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { Shield, Moon, Sun } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 
-const Navbar = ({ transparent = false }) => {
-  const navigate = useNavigate();
-  const location = useLocation();
+const Navbar = () => {
   const { isDark, toggleTheme } = useTheme();
 
   return (

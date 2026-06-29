@@ -7,11 +7,30 @@ import { getAlertCount } from '../utils/security';
 import { getPasswordStrength } from '../utils/passwordGenerator';
 import { triggerAutofill, getActiveTabInfo, normalizeDomain } from '../utils/extensionBridge';
 
+import { useNavigate } from 'react-router-dom';
+
 const PasswordsPage = () => {
-  const { vault } = useAuth();
+  const { vault, updateVault } = useAuth();
+  const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState('name');
   const [currentDomain, setCurrentDomain] = useState('');
+
+  const handleDelete = async (id, site) => {
+    if (!window.confirm(`Are you sure you want to delete ${site}?`)) return;
+    const previousVault = [...vault];
+    const newVault = vault.filter(i => i.id !== id);
+    try {
+      await updateVault(newVault);
+    } catch (e) {
+      console.error('Delete failed:', e);
+      updateVault(previousVault, { syncCloud: false });
+    }
+  };
+
+  const handleEdit = (item) => {
+    navigate(`/dashboard?editId=${item.id}`);
+  };
 
   // ── Extension: Get current tab domain ──
   React.useEffect(() => {
@@ -28,7 +47,7 @@ const PasswordsPage = () => {
         ...sanitized, 
         strengthScore: strength.score, 
         strengthLabel: strength.label,
-        strengthColor: strength.label.toLowerCase()
+        strengthColor: strength.color
       };
     });
     const count = getAlertCount(vault);
@@ -108,6 +127,8 @@ const PasswordsPage = () => {
                 item={item} 
                 onCopy={() => handleCopyPassword(item.id)}
                 onReveal={() => handleRevealPassword(item.id)}
+                onDelete={handleDelete}
+                onEdit={handleEdit}
                 onAutofill={() => handleAutofill(vault.find(v => v.id === item.id))}
               />
             ))}

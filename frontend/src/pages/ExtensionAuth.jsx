@@ -9,12 +9,36 @@ import { getStorageItem } from '../utils/storage';
 const ExtensionAuth = () => {
   const navigate = useNavigate();
   const auth = useAuth();
+  const { isRateLimited, token, syncKeys, email, logout, syncError, login } = auth;
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [syncingKeys, setSyncingKeys] = useState(false);
+
+  // ⚡ Proactive Key Sync: Check if Master Password changed on another device
+  React.useEffect(() => {
+    const checkKeySync = async () => {
+      if (!token || token === 'local-session') return;
+      
+      try {
+        setSyncingKeys(true);
+        // Specifically sync keys (salt/wrapped DEK) if they changed on another device
+        await syncKeys(); 
+      } catch (e) {
+        console.error('Proactive key sync failed:', e);
+      } finally {
+        setSyncingKeys(false);
+      }
+    };
+    checkKeySync();
+  }, [token, syncKeys]);
 
   const handleUnlock = async (e) => {
     if (e) e.preventDefault();
+    if (isRateLimited) {
+      setError(auth.rateLimitMessage || 'Vault is temporarily locked due to too many failed attempts. Please try again later.');
+      return;
+    }
     setLoading(true);
     setError('');
 
@@ -35,7 +59,8 @@ const ExtensionAuth = () => {
       const vault = await decryptVault(encrypted_vault, dek);
       const realToken = await getStorageItem('auth_token');
 
-      auth.login(realToken || 'local-session', dek, vault, auth.email);
+      console.log('🔓 Quick Unlock successful');
+      await login(realToken || 'local-session', dek, vault, email);
       navigate('/dashboard');
     } catch (err) {
       console.error('ExtensionAuth unlock error:', err);
@@ -50,12 +75,23 @@ const ExtensionAuth = () => {
       <div className="extension-auth-card">
         <div className="auth-header">
           <div className="auth-icon-wrapper">
-            <ShieldCheck className="auth-icon" size={32} />
+            {syncingKeys ? (
+              <Loader2 className="auth-icon spin" size={32} style={{ color: 'var(--brand-primary)' }} />
+            ) : (
+              <ShieldCheck className="auth-icon" size={32} />
+            )}
           </div>
           <h2>Vault Locked</h2>
-          <p className="user-display">
-            <UserCircle size={14} /> {auth.email}
-          </p>
+          <div className="d-flex flex-column align-items-center">
+            <p className="user-display mb-0">
+              <UserCircle size={14} /> {email}
+            </p>
+            {syncingKeys && (
+              <span style={{ fontSize: '0.65rem', color: 'var(--brand-primary)', fontWeight: 600, marginTop: '4px' }}>
+                SYNCING KEYS...
+              </span>
+            )}
+          </div>
         </div>
 
         <motion.form
@@ -78,9 +114,9 @@ const ExtensionAuth = () => {
             </div>
           </div>
 
-          {auth.syncError && (
+          {syncError && (
             <div className="auth-error mb-3 d-flex align-items-center gap-2" style={{ color: 'var(--brand-warning)', background: 'rgba(245, 158, 11, 0.1)', padding: '0.75rem', borderRadius: 'var(--radius-md)', fontSize: '0.8rem' }}>
-              <AlertTriangle size={16} /> {auth.syncError}
+              <AlertTriangle size={16} /> {syncError}
             </div>
           )}
 
@@ -91,7 +127,7 @@ const ExtensionAuth = () => {
           </button>
 
           <div className="auth-footer">
-            <button type="button" className="link-btn" onClick={() => auth.logout(true)}>
+            <button type="button" className="link-btn" onClick={() => logout(true)}>
               Switch Account
             </button>
           </div>

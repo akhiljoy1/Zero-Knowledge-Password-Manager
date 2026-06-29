@@ -42,11 +42,17 @@ if (window.vz_content_loaded) {
 
     // Request matches
     const domain = window.location.hostname;
-    safeSendMessage({ action: 'GET_MATCHING_CREDENTIALS', payload: { domain } }, (matches) => {
-      if (matches && matches.length > 0) {
-        currentMatches = matches;
-        showAutofillMenu(target, matches);
+    chrome.storage.local.get(['rate_limited'], (data) => {
+      if (data.rate_limited) {
+        console.warn('[VaultZero] Features blocked due to rate limiting.');
+        return;
       }
+      safeSendMessage({ action: 'GET_MATCHING_CREDENTIALS', payload: { domain } }, (matches) => {
+        if (matches && matches.length > 0) {
+          currentMatches = matches;
+          showAutofillMenu(target, matches);
+        }
+      });
     });
   }
 
@@ -221,58 +227,62 @@ if (window.vz_content_loaded) {
     if (!isTopFrame) return; 
     if (document.getElementById('vz-save-banner')) return;
 
-    const isUpdate = creds.type === 'UPDATE';
+    chrome.storage.local.get(['rate_limited'], (data) => {
+      if (data.rate_limited) return;
 
-    const banner = document.createElement('div');
-    banner.id = 'vz-save-banner';
-    banner.style.cssText = `
-      position: fixed; top: 0; left: 0; right: 0; height: 64px; background: #0f172a;
-      border-bottom: 2px solid #6366f1; display: flex; align-items: center; justify-content: center;
-      gap: 30px; z-index: 2147483647; color: white; font-family: 'Inter', system-ui, sans-serif;
-      box-shadow: 0 10px 30px rgba(0,0,0,0.4);
-      animation: vzSlideDown 0.4s cubic-bezier(0.16, 1, 0.3, 1);
-    `;
+      const isUpdate = creds.type === 'UPDATE';
 
-    const bannerStyle = document.createElement('style');
-    bannerStyle.innerHTML = `
-      @keyframes vzSlideDown { from { transform: translateY(-100%); } to { transform: translateY(0); } }
-      .vz-btn-primary { background: #6366f1; color: white; border: none; padding: 8px 18px; border-radius: 8px; font-weight: 700; cursor: pointer; transition: all 0.2s; font-size: 13px; }
-      .vz-btn-primary:hover { background: #4f46e5; transform: translateY(-1px); }
-      .vz-btn-ghost { background: transparent; color: #94a3b8; border: 1px solid #334155; padding: 8px 16px; border-radius: 8px; font-weight: 600; cursor: pointer; transition: all 0.2s; font-size: 13px; }
-      .vz-btn-ghost:hover { background: rgba(255,255,255,0.05); color: #f8fafc; }
-    `;
-    document.head.appendChild(bannerStyle);
+      const banner = document.createElement('div');
+      banner.id = 'vz-save-banner';
+      banner.style.cssText = `
+        position: fixed; top: 0; left: 0; right: 0; height: 64px; background: #0f172a;
+        border-bottom: 2px solid #6366f1; display: flex; align-items: center; justify-content: center;
+        gap: 30px; z-index: 2147483647; color: white; font-family: 'Inter', system-ui, sans-serif;
+        box-shadow: 0 10px 30px rgba(0,0,0,0.4);
+        animation: vzSlideDown 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+      `;
 
-    banner.innerHTML = `
-      <div style="display: flex; align-items: center; gap: 14px;">
-        <div style="background: linear-gradient(135deg, #6366f1, #4f46e5); color: white; width: 32px; height: 32px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 900;">V</div>
-        <div style="line-height: 1.2;">
-          <div style="font-size: 14px; font-weight: 700;">${isUpdate ? 'Update Password?' : 'Save this Login?'}</div>
-          <div style="font-size: 12px; color: #94a3b8;">${creds.username} for ${creds.domain}</div>
+      const bannerStyle = document.createElement('style');
+      bannerStyle.innerHTML = `
+        @keyframes vzSlideDown { from { transform: translateY(-100%); } to { transform: translateY(0); } }
+        .vz-btn-primary { background: #6366f1; color: white; border: none; padding: 8px 18px; border-radius: 8px; font-weight: 700; cursor: pointer; transition: all 0.2s; font-size: 13px; }
+        .vz-btn-primary:hover { background: #4f46e5; transform: translateY(-1px); }
+        .vz-btn-ghost { background: transparent; color: #94a3b8; border: 1px solid #334155; padding: 8px 16px; border-radius: 8px; font-weight: 600; cursor: pointer; transition: all 0.2s; font-size: 13px; }
+        .vz-btn-ghost:hover { background: rgba(255,255,255,0.05); color: #f8fafc; }
+      `;
+      document.head.appendChild(bannerStyle);
+
+      banner.innerHTML = `
+        <div style="display: flex; align-items: center; gap: 14px;">
+          <div style="background: linear-gradient(135deg, #6366f1, #4f46e5); color: white; width: 32px; height: 32px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 900;">V</div>
+          <div style="line-height: 1.2;">
+            <div style="font-size: 14px; font-weight: 700;">${isUpdate ? 'Update Password?' : 'Save this Login?'}</div>
+            <div style="font-size: 12px; color: #94a3b8;">${creds.username} for ${creds.domain}</div>
+          </div>
         </div>
-      </div>
-      <div style="display: flex; gap: 10px;">
-        <button id="vz-save-confirm" class="vz-btn-primary">${isUpdate ? 'Update' : 'Save'}</button>
-        <button id="vz-save-ignore" class="vz-btn-ghost">Not now</button>
-        ${!isUpdate ? '<button id="vz-save-never" class="vz-btn-ghost">Never for this site</button>' : ''}
-      </div>
-    `;
-    document.body.prepend(banner);
+        <div style="display: flex; gap: 10px;">
+          <button id="vz-save-confirm" class="vz-btn-primary">${isUpdate ? 'Update' : 'Save'}</button>
+          <button id="vz-save-ignore" class="vz-btn-ghost">Not now</button>
+          ${!isUpdate ? '<button id="vz-save-never" class="vz-btn-ghost">Never for this site</button>' : ''}
+        </div>
+      `;
+      document.body.prepend(banner);
 
-    document.getElementById('vz-save-confirm').onclick = () => {
-      safeSendMessage({ action: 'SAVE_CREDENTIAL', payload: creds });
-      banner.remove();
-    };
-    document.getElementById('vz-save-ignore').onclick = () => {
-      safeSendMessage({ action: 'CLEAR_PENDING_SAVE' });
-      banner.remove();
-    };
-    if (!isUpdate) {
-      document.getElementById('vz-save-never').onclick = () => {
-        safeSendMessage({ action: 'NEVER_FOR_SITE', payload: { domain: creds.domain } });
+      document.getElementById('vz-save-confirm').onclick = () => {
+        safeSendMessage({ action: 'SAVE_CREDENTIAL', payload: creds });
         banner.remove();
       };
-    }
+      document.getElementById('vz-save-ignore').onclick = () => {
+        safeSendMessage({ action: 'CLEAR_PENDING_SAVE' });
+        banner.remove();
+      };
+      if (!isUpdate) {
+        document.getElementById('vz-save-never').onclick = () => {
+          safeSendMessage({ action: 'NEVER_FOR_SITE', payload: { domain: creds.domain } });
+          banner.remove();
+        };
+      }
+    });
   }
 
   // Listen for vault updates from background
@@ -280,6 +290,17 @@ if (window.vz_content_loaded) {
     if (message.action === 'VAULT_UPDATED') {
       console.log('[VaultZero] Vault updated in this tab.');
       // We could refresh matches here if the menu is open
+    }
+    if (message.action === 'FILL_CREDENTIALS') {
+      const { username, password } = message.payload;
+      performAutofill(username, password);
+      sendResponse({ success: true });
+    }
+    if (message.action === 'RATE_LIMIT_EXCEEDED') {
+      const menu = document.getElementById('vz-autofill-dropdown');
+      if (menu) menu.remove();
+      const banner = document.getElementById('vz-save-banner');
+      if (banner) banner.remove();
     }
   });
 }

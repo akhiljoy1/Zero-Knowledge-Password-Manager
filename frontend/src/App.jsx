@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { isExtension } from './utils/storage';
 import { HashRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Loader2 } from 'lucide-react';
+import { Loader2, AlertTriangle } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import LandingPage    from './pages/LandingPage';
@@ -25,7 +25,7 @@ const ProtectedRoute = ({ children }) => {
 
 function AppRoutes() {
   const location = useLocation();
-  const { dek, loading, isLocked, hasLocalVault } = useAuth();
+  const { dek, loading, isLocked, hasLocalVault, isRateLimited, rateLimitMessage } = useAuth();
 
   useEffect(() => {
     if (isExtension) {
@@ -51,7 +51,30 @@ function AppRoutes() {
   };
 
   return (
-    <AnimatePresence mode="wait">
+    <>
+      {isRateLimited && (
+        <div style={{ 
+          background: '#ef4444', 
+          color: 'white', 
+          padding: '8px 16px', 
+          fontSize: '13px', 
+          fontWeight: 700, 
+          display: 'flex', 
+          alignItems: 'center', 
+          justifyContent: 'center',
+          gap: '10px',
+          zIndex: 10000,
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          boxShadow: '0 4px 12px rgba(0,0,0,0.1)'
+        }}>
+          <AlertTriangle size={16} />
+          <span>{rateLimitMessage || 'Rate Limit Hit: Some features may be blocked. Please try again later.'}</span>
+        </div>
+      )}
+      <AnimatePresence mode="wait">
       <motion.div
         key={location.pathname}
         initial={{ opacity: 0, y: 10 }}
@@ -79,6 +102,7 @@ function AppRoutes() {
         </Routes>
       </motion.div>
     </AnimatePresence>
+    </>
   );
 }
 

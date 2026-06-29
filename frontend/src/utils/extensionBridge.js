@@ -30,7 +30,7 @@ export const normalizeDomain = (url) => {
     
     // Standard case: return base.com
     return parts.slice(-2).join('.');
-  } catch (e) {
+  } catch {
     return '';
   }
 };
